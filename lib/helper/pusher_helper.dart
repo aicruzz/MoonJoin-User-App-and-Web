@@ -4,6 +4,14 @@ import 'package:dart_pusher_channels/dart_pusher_channels.dart';
 import 'package:get/get.dart';
 import 'package:moonjoin/features/splash/controllers/splash_controller.dart';
 
+/// OBSOLETE (P3a) -- kept only until the owner-approved Legacy Cleanup phase.
+///
+/// This helper connected to the RETIRED insecure path: `ws://` on port 6001 with a
+/// hardcoded key and the removed PUBLIC channel `dm_location_{riderId}`. The backend
+/// no longer broadcasts there (security slice S1). It has NO active callers: the order
+/// tracking screen now uses `RiderLocationRealtime` (secure `wss` + the private
+/// `private-order.{id}.rider-location` channel). Do not call it; do not revive it.
+@Deprecated('Retired insecure public channel. Use RiderLocationRealtime (P3a).')
 class PusherHelper{
 
   static PusherChannelsClient?  pusherClient;
@@ -85,6 +93,7 @@ class PusherHelper{
 
 }
 
+@Deprecated('Payload of the retired public channel. Use RiderLocationUpdate (P3a).')
 class RecordLocationBodyModel {
   String? latitude;
   String? longitude;

@@ -1,4 +1,5 @@
 import 'package:moonjoin/common/models/module_model.dart';
+import 'package:moonjoin/common/models/realtime_config_model.dart';
 
 class ConfigModel {
   String? businessName;
@@ -98,6 +99,8 @@ class ConfigModel {
   ParcelReturnTimeFee? parcelReturnTimeFee;
   bool? websocketEnabled;
   String? websocketUrl;
+  // P3a: the `realtime` block (secure private rider-location channel). Null when absent.
+  RealtimeConfigModel? realtime;
   String? bankName;
   String? virtualAccountNumber;
   String? virtualAccountName;
@@ -194,6 +197,7 @@ class ConfigModel {
     this.parcelReturnTimeFee,
     this.websocketEnabled,
     this.websocketUrl,
+    this.realtime,
     this.bankName,
     this.virtualAccountNumber,
     this.virtualAccountName,
@@ -319,6 +323,7 @@ class ConfigModel {
     parcelReturnTimeFee = json['parcel_return_time_fee'] != null ? ParcelReturnTimeFee.fromJson(json['parcel_return_time_fee']) : null;
     websocketEnabled = json['websocket_status'] == 1;
     websocketUrl = json['websocket_url'];
+    realtime = RealtimeConfigModel.tryParse(json['realtime']);
     bankName = json['bank_name'];
     virtualAccountNumber = json['virtual_account_number'];
     virtualAccountName = json['virtual_account_name'];
@@ -445,6 +450,9 @@ class ConfigModel {
     data['bank_name'] = bankName;
     data['virtual_account_number'] = virtualAccountNumber;
     data['virtual_account_name'] = virtualAccountName;
+    if (realtime != null) {
+      data['realtime'] = realtime!.toJson();
+    }
     return data;
   }
 }

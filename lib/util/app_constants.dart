@@ -27,6 +27,10 @@ class AppConstants {
   static const String categoryStoreUri = '/api/v1/categories/stores/';
   static const String configUri = '/api/v1/config';
   static const String trackUri = '/api/v1/customer/order/track?order_id=';
+  // P3a: private-channel authorization for `private-order.{id}.rider-location` (customer).
+  static const String customerBroadcastingAuthUri = '/api/v1/customer/broadcasting/auth';
+  // P3a: the Origin native WebSocket handshakes send (Reverb allowed_origins). Web never sets it.
+  static const String realtimeNativeOrigin = 'https://moonjoin.com';
   static const String messageUri = '/api/v1/customer/message/get';
   static const String forgetPasswordUri = '/api/v1/auth/forgot-password';
   static const String verifyTokenUri = '/api/v1/auth/verify-token';

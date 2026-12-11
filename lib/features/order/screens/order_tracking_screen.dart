@@ -17,7 +17,11 @@ import 'package:moonjoin/features/store/domain/models/store_model.dart';
 import 'package:moonjoin/helper/address_helper.dart';
 import 'package:moonjoin/helper/auth_helper.dart';
 import 'package:moonjoin/helper/marker_helper.dart';
-import 'package:moonjoin/helper/pusher_helper.dart';
+import 'package:moonjoin/features/auth/controllers/auth_controller.dart';
+import 'package:moonjoin/features/order/realtime/rider_location_realtime.dart';
+import 'package:moonjoin/features/order/realtime/rider_location_transport.dart';
+import 'package:moonjoin/features/order/realtime/rider_location_update.dart';
+import 'package:moonjoin/features/profile/controllers/profile_controller.dart';
 import 'package:moonjoin/helper/responsive_helper.dart';
 import 'package:moonjoin/helper/route_helper.dart';
 import 'package:moonjoin/util/dimensions.dart';
@@ -33,7 +37,10 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 class OrderTrackingScreen extends StatefulWidget {
   final String? orderID;
   final String? contactNumber;
-  const OrderTrackingScreen({super.key, required this.orderID, this.contactNumber});
+  /// Tests only: replaces the secure socket transport. Routes never pass it.
+  @visibleForTesting
+  final RiderLocationTransportFactory? riderTransportFactory;
+  const OrderTrackingScreen({super.key, required this.orderID, this.contactNumber, this.riderTransportFactory});
 
   @override
   OrderTrackingScreenState createState() => OrderTrackingScreenState();
@@ -46,6 +53,12 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
   Timer? _timer;
   bool showChatPermission = true;
   bool isHovered = false;
+  // P3a: secure private-channel rider location. One instance per screen; it only
+  // supplements the 10-second HTTP poll, which runs in every case.
+  late final RiderLocationRealtime _riderRealtime = RiderLocationRealtime(
+    onPosition: updateDeliverymanMarker, transportFactory: widget.riderTransportFactory,
+  );
+  bool _isPaused = false;
 
   void _loadData() async {
     await Get.find<LocationController>().getCurrentLocation(true, notify: false, defaultLatLng: LatLng(
@@ -53,37 +66,44 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
       double.parse(AddressHelper.getUserAddressFromSharedPref()!.longitude!),
     ));
     await Get.find<OrderController>().trackOrder(widget.orderID, null, true, contactNumber: widget.contactNumber);
+    if(!mounted) return;
 
-    if(Get.find<SplashController>().configModel!.websocketEnabled!) {
-      _trackWithPusher();
-    } else {
-      _timerTrackOrder();
+    // HTTP polling always runs; the legacy public-channel / ws:6001 path is retired (P3a).
+    _timerTrackOrder();
+    _syncRiderRealtime();
+  }
+
+  /// Subscribes to the order's private rider-location channel only while every
+  /// condition the backend authorizes holds; otherwise ensures no socket is open.
+  void _syncRiderRealtime() {
+    if(!mounted || _isPaused) return;
+    try {
+      _riderRealtime.sync(RiderLocationRealtime.specFor(
+        config: Get.find<SplashController>().configModel?.realtime,
+        isLoggedIn: AuthHelper.isLoggedIn(),
+        isGuestSession: AuthHelper.isGuestLoggedIn(),
+        token: Get.find<AuthController>().getUserToken(),
+        customerId: Get.find<ProfileController>().userInfoModel?.id,
+        order: Get.find<OrderController>().trackModel,
+      ));
+    } catch (_) {
+      _riderRealtime.pause();
     }
   }
 
-  void _trackWithPusher() {
-    bool canTrackDeliveryman = Get.find<OrderController>().trackModel?.orderStatus != 'delivered' && Get.find<OrderController>().trackModel?.orderStatus != 'failed' && Get.find<OrderController>().trackModel?.orderStatus != 'canceled';
-    if(Get.find<OrderController>().trackModel != null && Get.find<OrderController>().trackModel!.deliveryMan != null && canTrackDeliveryman) {
-      Get.find<OrderController>().timerTrackOrder(widget.orderID.toString(), contactNumber: widget.contactNumber);
-
-      PusherHelper().pusherDriverStatus(
-        deliverymanId: Get.find<OrderController>().trackModel!.deliveryMan!.id.toString(),
-        onLocationReceived: (RecordLocationBodyModel dmLocation) {
-          updateDeliverymanMarker(dmLocation);
-        },
-      );
-
-
-    }
+  /// One HTTP tracking refresh, then re-check realtime eligibility against the result.
+  void _refreshTracking() {
+    Get.find<OrderController>().timerTrackOrder(widget.orderID.toString(), contactNumber: widget.contactNumber)
+        .then((_) => _syncRiderRealtime(), onError: (Object _) {});
   }
 
   void _timerTrackOrder(){
     if(Get.find<OrderController>().trackModel?.orderStatus != 'delivered' && Get.find<OrderController>().trackModel?.orderStatus != 'failed' && Get.find<OrderController>().trackModel?.orderStatus != 'canceled') {
-      Get.find<OrderController>().timerTrackOrder(widget.orderID.toString(), contactNumber: widget.contactNumber);
+      _refreshTracking();
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 10), (timer) {
         if(Get.currentRoute.contains(RouteHelper.orderDetails) || Get.currentRoute.contains(RouteHelper.orderTracking)){
-          Get.find<OrderController>().timerTrackOrder(widget.orderID.toString(), contactNumber: widget.contactNumber);
+          _refreshTracking();
 
           updateMarker(
             Get.find<OrderController>().trackModel?.store, Get.find<OrderController>().trackModel!.deliveryMan,
@@ -100,7 +120,7 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
         }
       });
     }else{
-      Get.find<OrderController>().timerTrackOrder(widget.orderID.toString(), contactNumber: widget.contactNumber);
+      _refreshTracking();
     }
   }
 
@@ -109,15 +129,19 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    PusherHelper.initializePusher();
     _loadData();
   }
 
   @override
   void didChangeAppLifecycleState(final AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _isPaused = false;
+      _riderRealtime.clearFailure();
+      // Immediate HTTP refresh (and the poll), then reconnect if still eligible.
       _timerTrackOrder();
     }else if(state == AppLifecycleState.paused){
+      _isPaused = true;
+      _riderRealtime.pause();
       _timer?.cancel();
       _controller?.dispose();
     }
@@ -125,11 +149,17 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
 
   @override
   void dispose() {
-    super.dispose();
-    _controller?.dispose();
-    _timer?.cancel();
-    PusherHelper().pusherDisconnectPusher();
+    // Observer removal and timer cancellation first, so a failing cleanup below can
+    // never leave a lifecycle callback attached to a disposed screen.
     WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    try {
+      _riderRealtime.dispose();
+    } catch (_) {}
+    try {
+      _controller?.dispose();
+    } catch (_) {}
+    super.dispose();
   }
 
   void onEntered(bool isHovered) {
@@ -348,7 +378,7 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
 
       deliveryMan != null ? _markers.add(Marker(
         markerId: const MarkerId('delivery_boy'),
-        position: LatLng(double.parse(deliveryMan.lat ?? '0'), double.parse(deliveryMan.lng ?? '0')),
+        position: _riderMarkerPosition(deliveryMan),
         infoWindow: InfoWindow(
           title: 'delivery_man'.tr,
           snippet: deliveryMan.location,
@@ -358,29 +388,43 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
       )) : const SizedBox();
 
     }catch(_) {}
+    if(!mounted) return;
     setState(() {});
   }
 
-  Future<void> updateDeliverymanMarker(RecordLocationBodyModel dmLocation) async {
-    BitmapDescriptor deliveryBoyImageData = await MarkerHelper.convertAssetToBitmapDescriptor(
-      width: 30, imagePath: Images.deliveryManMarker,
-    );
+  /// A realtime position (already validated and ordered) moves only the rider marker.
+  Future<void> updateDeliverymanMarker(RiderLocationUpdate location) async {
+    try {
+      BitmapDescriptor deliveryBoyImageData = await MarkerHelper.convertAssetToBitmapDescriptor(
+        width: 30, imagePath: Images.deliveryManMarker,
+      );
+      if(!mounted || _riderRealtime.isDisposed) return;
 
-    if(dmLocation.latitude != null && dmLocation.latitude!.isNotEmpty) {
       _markers.removeWhere((m) => m.markerId.value == 'delivery_boy');
       _markers.add(Marker(
         markerId: const MarkerId('delivery_boy'),
-        position: LatLng(double.parse(dmLocation.latitude ?? '0'), double.parse(dmLocation.longitude ?? '0')),
+        position: LatLng(location.latitude, location.longitude),
         infoWindow: InfoWindow(
           title: 'delivery_man'.tr,
-          snippet: dmLocation.location,
+          snippet: Get.find<OrderController>().trackModel?.deliveryMan?.location,
         ),
         // rotation: rotation,
         icon: deliveryBoyImageData,
       ));
 
       setState(() { });
+    } catch (_) {}
+  }
+
+  /// The rider marker position for a poll: the newer realtime position when one is
+  /// preferred (see [RiderLocationTracker.preferredOver]), else the poll's own, exactly
+  /// as before P3a.
+  LatLng _riderMarkerPosition(DeliveryMan deliveryMan) {
+    final RiderPosition? realtime = _riderRealtime.tracker.preferredOver();
+    if(realtime != null) {
+      return LatLng(realtime.latitude, realtime.longitude);
     }
+    return LatLng(double.parse(deliveryMan.lat ?? '0'), double.parse(deliveryMan.lng ?? '0'));
   }
 
   void updateMarker(Store? store, DeliveryMan? deliveryMan, AddressModel? addressModel, bool takeAway, bool parcel, bool isRestaurant, {AddressModel? currentAddress, bool fromCurrentLocation = false}) async {
@@ -452,7 +496,7 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
 
       deliveryMan != null ? _markers.add(Marker(
         markerId: const MarkerId('delivery_boy'),
-        position: LatLng(double.parse(deliveryMan.lat ?? '0'), double.parse(deliveryMan.lng ?? '0')),
+        position: _riderMarkerPosition(deliveryMan),
         infoWindow: InfoWindow(
           title: 'delivery_man'.tr,
           snippet: deliveryMan.location,
@@ -462,6 +506,7 @@ class OrderTrackingScreenState extends State<OrderTrackingScreen> with WidgetsBi
       )) : const SizedBox();
 
     }catch(_) {}
+    if(!mounted) return;
     setState(() {});
   }
 

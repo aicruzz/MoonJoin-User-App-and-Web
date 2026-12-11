@@ -38,6 +38,9 @@ class PaginatedOrderModel {
 class OrderModel {
   int? id;
   int? userId;
+  /// `is_guest` (cast to boolean by the backend). Null when the response omits it.
+  /// Read-only mirror used by P3a realtime eligibility; never sent back to the server.
+  bool? isGuest;
   double? orderAmount;
   double? couponDiscountAmount;
   String? couponDiscountTitle;
@@ -109,6 +112,7 @@ class OrderModel {
   OrderModel({
     this.id,
     this.userId,
+    this.isGuest,
     this.orderAmount,
     this.couponDiscountAmount,
     this.couponDiscountTitle,
@@ -178,6 +182,8 @@ class OrderModel {
   OrderModel.fromJson(Map<String, dynamic> json) {
     id = json['id'];
     userId = json['user_id'];
+    final Object? isGuestValue = json['is_guest'];
+    isGuest = isGuestValue == null ? null : (isGuestValue == true || isGuestValue == 1 || isGuestValue == '1');
     orderAmount = json['order_amount'].toDouble();
     couponDiscountAmount = json['coupon_discount_amount'].toDouble();
     couponDiscountTitle = json['coupon_discount_title'];
