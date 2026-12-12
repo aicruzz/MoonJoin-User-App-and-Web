@@ -7,8 +7,11 @@ class HomeService implements HomeServiceInterface{
   HomeService({required this.homeRepositoryInterface});
 
   @override
-  Future<List<CashBackModel>> getCashBackOfferList() async {
-    return await homeRepositoryInterface.getList();
+  Future<List<CashBackModel>?> getCashBackOfferList() async {
+    // The repository returns null when the request fails; that is "unavailable",
+    // which HomeController already models as a null list.
+    final dynamic offers = await homeRepositoryInterface.getList();
+    return offers is List<CashBackModel> ? offers : null;
   }
 
   @override

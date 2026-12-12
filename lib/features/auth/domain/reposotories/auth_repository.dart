@@ -157,7 +157,13 @@ class AuthRepository implements AuthRepositoryInterface{
     }
     if(!GetPlatform.isWeb) {
       _messaging.subscribeToTopic(AppConstants.topic);
-      _messaging.subscribeToTopic('zone_${AddressHelper.getUserAddressFromSharedPref()!.zoneId}_customer');
+      // No saved address/zone yet (e.g. a restored session before a location is
+      // chosen): skip the zone topic. LocationService.configureFirebaseMessaging
+      // subscribes once an address is saved, and the next updateToken does too.
+      final String? zoneTopic = customerZoneTopic();
+      if(zoneTopic != null) {
+        _messaging.subscribeToTopic(zoneTopic);
+      }
       _listenForTokenRefresh();
     }
 
@@ -197,6 +203,14 @@ class AuthRepository implements AuthRepositoryInterface{
     }
   }
 
+  /// `zone_{zoneId}_customer` for the saved address, or null when there is no
+  /// saved address or it has no zone.
+  @visibleForTesting
+  String? customerZoneTopic() {
+    final int? zoneId = AddressHelper.getUserAddressFromSharedPref()?.zoneId;
+    return zoneId == null ? null : 'zone_${zoneId}_customer';
+  }
+
   @override
   bool isLoggedIn() {
     return sharedPreferences.containsKey(AppConstants.token);
@@ -232,7 +246,10 @@ class AuthRepository implements AuthRepositoryInterface{
   Future<bool> clearSharedData({bool removeToken = true}) async {
     if(!GetPlatform.isWeb) {
       FirebaseMessaging.instance.unsubscribeFromTopic(AppConstants.topic);
-      FirebaseMessaging.instance.unsubscribeFromTopic('zone_${AddressHelper.getUserAddressFromSharedPref()!.zoneId}_customer');
+      final String? zoneTopic = customerZoneTopic();
+      if(zoneTopic != null) {
+        FirebaseMessaging.instance.unsubscribeFromTopic(zoneTopic);
+      }
       if(removeToken){
         apiClient.postData(AppConstants.tokenUri, {"_method": "put", "cm_firebase_token": '@'}, handleError: false);
       }
@@ -333,8 +350,9 @@ class AuthRepository implements AuthRepositoryInterface{
       if(!GetPlatform.isWeb) {
         await updateToken(notificationDeviceToken: '@');
         FirebaseMessaging.instance.unsubscribeFromTopic(AppConstants.topic);
-        if(isLoggedIn()) {
-          FirebaseMessaging.instance.unsubscribeFromTopic('zone_${AddressHelper.getUserAddressFromSharedPref()!.zoneId}_customer');
+        final String? zoneTopic = customerZoneTopic();
+        if(isLoggedIn() && zoneTopic != null) {
+          FirebaseMessaging.instance.unsubscribeFromTopic(zoneTopic);
         }
       }
     }

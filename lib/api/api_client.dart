@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:get/get_connect/http/src/request/request.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:moonjoin/api/api_checker.dart';
+import 'package:moonjoin/api/log_redactor.dart';
 import 'package:moonjoin/features/address/domain/models/address_model.dart';
 import 'package:moonjoin/common/models/error_response.dart';
 import 'package:moonjoin/common/models/module_model.dart';
@@ -28,9 +29,6 @@ class ApiClient extends GetxService {
 
   ApiClient({required this.appBaseUrl, required this.sharedPreferences}) {
     token = sharedPreferences.getString(AppConstants.token);
-    if (kDebugMode) {
-      print('Token: $token');
-    }
     AddressModel? addressModel;
     try {
       addressModel = AddressModel.fromJson(jsonDecode(sharedPreferences.getString(AppConstants.userAddress)!));
@@ -75,7 +73,7 @@ class ApiClient extends GetxService {
   Future<Response> getData(String uri, {Map<String, dynamic>? query, Map<String, String>? headers, bool handleError = true}) async {
     try {
       if (kDebugMode) {
-        log('====> API Call: $uri\nHeader: ${headers ?? _mainHeaders}');
+        log('====> API Call: $uri\nHeader: ${LogRedactor.headers(headers ?? _mainHeaders)}');
       }
       http.Response response = await http.get(
         Uri.parse(appBaseUrl+uri),
@@ -93,8 +91,8 @@ class ApiClient extends GetxService {
   Future<Response> postData(String uri, dynamic body, {Map<String, String>? headers, int? timeout, bool handleError = true}) async {
     try {
       if(kDebugMode) {
-        print('====> API Call: $uri\nHeader: ${headers ?? _mainHeaders}');
-        print('====> API Body: $body');
+        print('====> API Call: $uri\nHeader: ${LogRedactor.headers(headers ?? _mainHeaders)}');
+        print('====> API Body: ${LogRedactor.body(body)}');
       }
 
       Map<dynamic, dynamic> newBody = {};
@@ -119,8 +117,8 @@ class ApiClient extends GetxService {
 
   Future<Response> postMultipartData(String uri, Map<String, String> body, List<MultipartBody> multipartBody, {List<MultipartDocument>? multipartDoc, Map<String, String>? headers, bool handleError = true}) async {
     try {
-      debugPrint('====> API Call: $uri\nHeader: $_mainHeaders');
-      debugPrint('====> API Body: $body with ${multipartBody.length} and multipart ${multipartDoc?.length}');
+      debugPrint('====> API Call: $uri\nHeader: ${LogRedactor.headers(headers ?? _mainHeaders)}');
+      debugPrint('====> API Body: ${LogRedactor.body(body)} with ${multipartBody.length} and multipart ${multipartDoc?.length}');
       http.MultipartRequest request = http.MultipartRequest('POST', Uri.parse(appBaseUrl+uri));
       request.headers.addAll(headers ?? _mainHeaders);
       for(MultipartBody multipart in multipartBody) {
@@ -172,8 +170,8 @@ class ApiClient extends GetxService {
   Future<Response> putData(String uri, dynamic body, {Map<String, String>? headers, bool handleError = true}) async {
     try {
       if(kDebugMode) {
-        print('====> API Call: $uri\nHeader: ${headers ?? _mainHeaders}');
-        print('====> API Body: $body');
+        print('====> API Call: $uri\nHeader: ${LogRedactor.headers(headers ?? _mainHeaders)}');
+        print('====> API Body: ${LogRedactor.body(body)}');
       }
       http.Response response = await http.put(
         Uri.parse(appBaseUrl+uri),
@@ -189,7 +187,7 @@ class ApiClient extends GetxService {
   Future<Response> deleteData(String uri, {Map<String, String>? headers, bool handleError = true}) async {
     try {
       if(kDebugMode) {
-        print('====> API Call: $uri\nHeader: ${headers ?? _mainHeaders}');
+        print('====> API Call: $uri\nHeader: ${LogRedactor.headers(headers ?? _mainHeaders)}');
       }
       http.Response response = await http.delete(
         Uri.parse(appBaseUrl+uri),
@@ -224,7 +222,7 @@ class ApiClient extends GetxService {
     if(kDebugMode) {
       print('====> API Response: [${response0.statusCode}] $uri');
       if(!ResponsiveHelper.isWeb() || response.statusCode != 500){
-        print('${response0.body}');
+        print('${LogRedactor.body(response0.body)}');
       }
     }
     if(handleError) {

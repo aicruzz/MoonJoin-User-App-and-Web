@@ -26,10 +26,10 @@ class HomeRepository implements HomeRepositoryInterface {
   }
 
   @override
-  Future getList({int? offset}) async {
+  Future<List<CashBackModel>?> getList({int? offset}) async {
     List<CashBackModel>? cashBackModelList;
     Response response = await apiClient.getData(AppConstants.cashBackOfferListUri);
-    if(response.statusCode == 200) {
+    if(response.statusCode == 200 && response.body is List) {
       cashBackModelList = [];
       response.body.forEach((data) {
         cashBackModelList!.add(CashBackModel.fromJson(data));

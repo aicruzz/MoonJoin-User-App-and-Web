@@ -20,6 +20,13 @@ redesign request.
 
 ## FROZEN SCREENS / SHELLS
 
+### 🧊 Customer App startup hardening — cashback null crash · zone-topic force-unwrap · auth-token logging — FROZEN
+- **Doc (authoritative):** `docs/CUSTOMER_APP_STARTUP_HARDENING_FIXES.md`. **Frozen on:** 2026-12-12 (owner-approved scope). **Toolchain:** Flutter 3.47.5 / Dart 3.13.4. **Status:** 17/17 new tests · api/auth/home/splash/notification/location suites green · analyze 33 = baseline (0 new). Not yet re-verified on device or simulator.
+- **Cashback:** `HomeService.getCashBackOfferList()` → `Future<List<CashBackModel>?>`; a failed or 403 load = `null` (unavailable), already handled by `HomeController` and the UI; a 200 list is unchanged; genuine parse errors are not swallowed.
+- **Zone topic:** `AuthRepository.customerZoneTopic()` (null without a saved address or zone). `updateToken`, logout and notifications-off never force-unwrap the address; the token post and refresh listener always run; the zone topic is subscribed once an address exists.
+- **Token logging:** the constructor `Token:` print is removed; all ApiClient header and body logs go through `LogRedactor` (`Bearer <redacted>`, token keys masked); the values sent are unchanged.
+- **Never:** reintroduce token/Authorization/body logging that bypasses `LogRedactor` · force-unwrap the saved address for topics · return non-null from a failed cashback load.
+
 ### 🧊 P3a — Customer App & Web secure rider-location realtime (`RiderLocationRealtime`) — FROZEN (live verification pending)
 - **Doc (authoritative):** `docs/P3A_CUSTOMER_REALTIME_RIDER_LOCATION.md`. **Frozen on:** 2026-12-11 (owner-approved). **Toolchain:** Flutter 3.47.5 / Dart 3.13.4. **Status:** Implemented · 82/82 new tests · regression suites green · full suite 648 passed + 1 pre-existing failure (`test/widget_test.dart`) · analyzer no new issues · Web release build clean · 4/4 mutation checks caught · **NOT production-verified** (device + live-Web = future P4a/P4b).
 - **Production flag OFF** (`REALTIME_RIDER_LOCATION=false`, `websocket_status=0`): the app polls over HTTP exactly as before and opens no socket. P3a never switches it on.

@@ -1,7 +1,9 @@
 import 'package:moonjoin/features/home/domain/models/cashback_model.dart';
 
 abstract class HomeServiceInterface {
-  Future<List<CashBackModel>> getCashBackOfferList();
+  /// The active cashback offers, or null when they could not be loaded (e.g. a
+  /// 403 `moduleId: Not found` before a module/address is chosen).
+  Future<List<CashBackModel>?> getCashBackOfferList();
   Future<CashBackModel?> getCashBackData(double amount);
   Future<bool> saveRegistrationSuccessful(bool status);
   Future<bool> saveIsRestaurantRegistration(bool status);
