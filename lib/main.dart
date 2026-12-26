@@ -28,6 +28,51 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
 
+/// How long the website waits for Firebase before it opens without it.
+const Duration webFirebaseStartupLimit = Duration(seconds: 5);
+
+/// Waits for [initialize], but never longer than [limit], and never throws.
+/// Returns whether Firebase was ready in time.
+///
+/// Website only. Firebase Auth reads the browser's IndexedDB before it reports
+/// ready, and Safari can leave that database locked after interrupted page loads.
+/// The wait then never ended and the loading screen stayed for good.
+///
+/// Nothing is cancelled: a slow start finishes in the background, and Google and
+/// phone sign-in, the website's only uses of Firebase, work from then on.
+@visibleForTesting
+Future<bool> waitForWebFirebase(Future<Object?> Function() initialize, {Duration limit = webFirebaseStartupLimit}) async {
+  try {
+    await initialize().timeout(limit);
+    return true;
+  } catch (e) {
+    debugPrint('Website opened before Firebase was ready: $e');
+    return false;
+  }
+}
+
+/// How long the website waits for Facebook's sign-in script before it opens without it.
+const Duration webFacebookStartupLimit = Duration(seconds: 5);
+
+/// Waits for [initialize], but never longer than [limit], and never throws.
+/// Returns whether Facebook sign-in was ready in time.
+///
+/// Website only. The plugin waits for the script's load event and ignores its error
+/// event, so a script stopped by a content blocker left the loading screen for good.
+///
+/// Nothing is cancelled: a slow script still finishes in the background, and Facebook
+/// sign-in works from then on. Until then the plugin refuses it; no other method uses it.
+@visibleForTesting
+Future<bool> waitForWebFacebook(Future<void> Function() initialize, {Duration limit = webFacebookStartupLimit}) async {
+  try {
+    await initialize().timeout(limit);
+    return true;
+  } catch (e) {
+    debugPrint('Website opened before Facebook sign-in was ready: $e');
+    return false;
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -47,14 +92,14 @@ Future<void> main() async {
   };*/
 
   if(GetPlatform.isWeb){
-    await Firebase.initializeApp(options: const FirebaseOptions(
+    await waitForWebFirebase(() => Firebase.initializeApp(options: const FirebaseOptions(
         apiKey: "AIzaSyBGEnFwuoMTj1dmAcgf4tlkWC6A8txWE3c",
         authDomain: "moonjoin-870e5.firebaseapp.com",
         projectId: "moonjoin-870e5",
         storageBucket: "moonjoin-870e5.firebasestorage.app",
         messagingSenderId: "423147747880",
         appId: "1:423147747880:web:285792fec0541c34df931d"
-    ));
+    )));
   } else if(GetPlatform.isAndroid) {
     await Firebase.initializeApp(
       options: const FirebaseOptions(
@@ -83,12 +128,12 @@ Future<void> main() async {
   }catch(_) {}
 
   if (ResponsiveHelper.isWeb()) {
-    await FacebookAuth.instance.webAndDesktopInitialize(
+    await waitForWebFacebook(() => FacebookAuth.instance.webAndDesktopInitialize(
       appId: "623734130303884",
       cookie: true,
       xfbml: true,
       version: "v15.0",
-    );
+    ));
   }
 
   runApp(MyApp(languages: languages, body: body));

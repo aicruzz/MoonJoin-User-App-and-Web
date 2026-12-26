@@ -1,6 +1,8 @@
 # Customer App: Customer Edit release candidate — 2026-12-26
 
 **Status:** IMPLEMENTED and TESTED locally. NOT staged, NOT committed, NOT pushed, NOT deployed.
+**Update, same day:** committed as `b53c6a0312a539823fc7a1bc52b6ac9e50f7de51`, versioned 1.0.29+40 in
+`638757d1fdbef9c229af6f56ee769f0186b003c8`, both pushed. Not deployed. Three later fixes are in section 9, uncommitted.
 **Base:** `752077ead26242a89e3de8a5932be0246f73f413` on `main`, level with `origin/main`.
 **Requires backend:** `8b331462ce50707cc0fbfd6218cae819e07d687e` (branch `fix/delivery-man-earning-after-vendor-claim`,
 local commit, not pushed or deployed when this was written).
@@ -194,3 +196,120 @@ Order: have the app builds approved and ready in the stores and the Web release 
 preview route, then release Web and the app builds straight away. Customer Edit is unavailable on installed versions
 until they update; decide whether to raise the minimum app version. Rolling back the backend turns Customer Edit off in
 the new app without charging anyone.
+
+## 9. Fixes after 638757d: Add Items and website start-up
+
+**Status:** IMPLEMENTED and TESTED locally on top of `638757d`. NOT staged, NOT committed, NOT pushed, NOT deployed.
+Version still 1.0.29+40. Backend, pricing and wallet settlement code unchanged.
+
+| File | State | Change |
+|---|---|---|
+| `lib/features/order/controllers/order_edit_controller.dart` | M | Add Items asks for category 0 |
+| `lib/main.dart` | M | Website start-up waits at most 5 seconds for Firebase, and at most 5 for Facebook's script |
+| `test/order/order_edit_add_items_test.dart` | new | 4 tests |
+| `test/startup/web_firebase_startup_test.dart` | new | 8 tests |
+| `test/startup/web_facebook_startup_test.dart` | new | 10 tests |
+
+### 9.1 Add Items hid products filed under a sub-category
+
+- **Cause:** the list was requested without a category, which goes out as `category_id=null`. The server filters on any
+  value other than 0, and MySQL compares `'null'` as 0, so only products directly under a root category
+  (`parent_id` 0) matched.
+- **Fix:** send category 0, the whole store, as the store page does. Search, store-page category filtering and the shared
+  repository are unchanged.
+- **Backend `8b331462`, same store:** `null` returns Rice, Beans, Pizza; `0` adds Shirt (sub-category); the root category
+  returns all four; the sub-category returns Shirt only.
+- **Limit, not changed:** Add Items loads the first 13 products only, without paging. Search finds the others.
+
+### 9.2 Safari stayed on the loading screen
+
+- **Cause:** `main()` waited without limit for Firebase. On the web that includes Firebase Auth reading IndexedDB, which
+  Safari can leave locked after interrupted page loads. The app then never started, and reloading did not help.
+- **Fix:** website only: wait at most 5 seconds, then open. A failure also opens the site. The initialization is not
+  cancelled, so sign-in works once it finishes.
+- **Android and iOS unchanged:** push setup needs Firebase there, so they still wait for it.
+- **Website notifications unaffected:** the website does not register a push token or run the push setup.
+- **While the lock lasts:** the site opens after about 6 to 7 seconds. Google sign-in and Firebase phone codes cannot
+  finish; other sign-in methods do not use Firebase. Before the fix, nothing on the site worked in this state.
+
+### 9.3 Evidence for 9.1 and 9.2 (2026-12-26)
+
+| Check | Result |
+|---|---|
+| Full suite, run in two parts | 725 pass (713 before + 12 new), 1 fails: the known starter test `test/widget_test.dart` |
+| New Add Items tests on the old code | 2 of 4 fail; the other 2 check unchanged behaviour |
+| New tests with preview, matching and image tests, compiled for Chrome | 44 pass, 1 skipped (it reads a source file) |
+| Analyzer | 33 issues, as before |
+| Production web build | Success, 327 s; `main.dart.js` sha256 `fde2001c5f4a5c087ef11f8f6c14d8a45f0a711c2a8c59c39a9a929e4317e8cb` |
+| Customer Edit in Chrome, new build, backend `8b331462` | 20 of 20, including Add Items (failed before) |
+| Customer Edit in Safari 18.3, same | 19 of 20; the resized-window scenario cannot be run in Safari |
+
+Start-up, time until the loading screen was gone:
+
+| State | Old build | New build |
+|---|---|---|
+| Safari, real lock made by 8 interrupted loads | Never, also after a reload | 5.8 to 6.9 s on 3 loads; 6.4 s after 8 more interrupted loads |
+| Same locked site, old build again, then new | Never | 6.6 s |
+| Firebase database held (simulated) | Chrome: never | Chrome 7.1 s, Safari 7.0 s |
+| Held, then released after 9 s | Chrome: 9.1 s | 6.3 and 6.4 s; Firebase Auth ready in the same page after the release |
+| Firebase scripts blocked | Chrome: never | Chrome 6.3 s, Safari 6.7 s |
+| Next healthy load | Chrome: 1.2 s | Chrome 1.1 s, Safari 1.8 s |
+
+An earlier run of 24 interrupted loads on the old build did not produce the lock: it depends on timing.
+
+The build was made in the working tree, so it also contains the uncommitted percentage-charge work. **It is test evidence,
+not a release artifact.** Build the release from a clean clone once these files are committed.
+
+Evidence: `/Users/francisadediran/MoonJoin-review-evidence/customer-edit-web-fixes-2026-12-26`.
+
+### 9.4 The website stayed on the loading screen when Facebook's script was blocked
+
+- **Cause:** `main()` waited without limit for `connect.facebook.net/en_US/sdk.js`. The plugin
+  (`flutter_facebook_auth_web` 6.1.2) listens only for the script's load event, not its error event, so a content blocker
+  or a network failure meant waiting for ever. An empty replacement script failed too: it raised an error before `runApp`.
+  Older than this release.
+- **Fix:** website only: wait at most 5 seconds, then open. An error also opens the site. The load is not cancelled, so
+  Facebook sign-in works once a late script arrives. App id, version and options are unchanged.
+- **Android and iOS unchanged:** this call was already website only.
+- **Sign-in is not weakened:** until the script is ready the plugin refuses Facebook login. No other method uses it.
+- **A blocked script costs the full 5 seconds on each load,** because the plugin gives no earlier signal. If Firebase is
+  also stuck, the two waits add up: 10 seconds plus normal loading.
+
+Time until the loading screen was gone. The script came from a local stand-in, loaded by the real plugin:
+
+| Facebook script | Old build, Chrome | New build, Chrome | New build, Safari 18.3 (slowed Mac) |
+|---|---|---|---|
+| Loads | Opens | 1.6 s | 5.6 s |
+| Arrives after 2.5 s | Opens | 4.1 s | 7.9 s |
+| Arrives after 9 s | Only after it arrives | 6.3 s; Facebook ready later in the same page | 14.3 s; same |
+| Never answers | Never | 5.8 s | 8.9 s |
+| Server failure | Never | 6.4 s | 10.4 s |
+| Empty replacement | Never | 1.7 s | 5.7 s |
+| Blocked by policy | Never | 6.3 s | 9.7 s |
+| Fails, and Firebase held | Never | 10.9 s | 14.3 s |
+
+The Safari and interrupted-load runs were made while the Mac limited its processor for heat, so those times are high.
+
+| Check | Result |
+|---|---|
+| 16 interrupted loads for each of: failing, never answering, failing with Firebase held | Always opened. Chrome 7.1 to 12.9 s, Safari 10.7 to 19.5 s. The next healthy load had Facebook ready |
+| Real Safari database lock, same site | Old build never opened, also after a reload; new build 8.9 to 12.5 s on 5 loads |
+| Facebook button, script loaded or late | Login runs and the token goes to `/api/v1/auth/login`, as in the old build |
+| Facebook button, script failed or empty | No login, no request |
+| Google button | Reaches Google's own script in every state, where the test network stops it |
+| Email and password | Signs in, in every state |
+| Full suite, two parts | 735 pass (725 + 10 new), 1 fails: the known starter test |
+| Start-up, Customer Edit and image tests compiled for Chrome | 53 pass, 2 skipped (they read a source file) |
+| Analyzer | 33 issues, as before |
+| Production web build | Success; `main.dart.js` sha256 `c9be571230e1d50e74d8470ae131fdfb16199a32717025a47dd573d1cddbedea`. Working tree build: test evidence only |
+| Customer Edit, backend `8b331462` | Chrome 20 of 20, Safari 19 of 20 (resized window cannot be run there) |
+
+Evidence: `/Users/francisadediran/MoonJoin-review-evidence/customer-web-facebook-startup-2026-12-26`.
+
+### 9.5 Open
+
+- With the script blocked, the Facebook button does nothing and shows no message. The app already ignored every failed
+  Facebook login in this way; not changed here.
+
+- The existing 1.0.29+40 Android and iOS builds do not contain the Add Items fix.
+- Not tested: a real Google, Facebook, Apple or phone sign-in, Safari on iPhone, production, a physical device.

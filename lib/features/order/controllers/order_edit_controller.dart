@@ -207,8 +207,11 @@ class OrderEditController extends GetxController implements GetxService {
     try {
       _applyModuleHeader();
       final storeController = Get.find<StoreController>();
+      // Category 0 means the whole store, as on the store page. Left out, it is sent
+      // as "null", which the server matches only against root categories, hiding
+      // every product filed under a sub-category.
       ItemModel? result = await storeController.storeServiceInterface
-          .getStoreItemList(storeID: storeId, offset: 1, type: 'all');
+          .getStoreItemList(storeID: storeId, offset: 1, categoryID: 0, type: 'all');
 
       if (result != null) {
         final existingItemIds = _editableItems.map((e) => e.itemId).toSet();
