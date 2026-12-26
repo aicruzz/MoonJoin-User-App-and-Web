@@ -15,5 +15,6 @@ abstract class OrderRepositoryInterface extends RepositoryInterface {
   Future<Response> switchToWalletPayment(String? orderID);
   Future<bool> submitParcelReturn({required int orderId, required String orderStatus, required int returnOtp});
   Future<PaymentModel?> getPaymentFailedDetails(String? orderID);
-  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, String? orderNote});
+  Future<Response> previewOrderEdit({required int orderId, required List<Map<String, dynamic>> cart});
+  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, required double acceptedTotal, required double acceptedWalletDifference, String? orderNote});
 }

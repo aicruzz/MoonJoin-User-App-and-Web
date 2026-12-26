@@ -14,6 +14,7 @@ import 'package:moonjoin/features/cart/domain/models/cart_model.dart';
 import 'package:moonjoin/features/favourite/controllers/favourite_controller.dart';
 import 'package:moonjoin/features/item/controllers/item_controller.dart';
 import 'package:moonjoin/features/item/domain/models/item_model.dart';
+import 'package:moonjoin/features/order/domain/models/order_line_selection.dart';
 import 'package:moonjoin/features/splash/controllers/splash_controller.dart';
 import 'package:moonjoin/helper/auth_helper.dart';
 import 'package:moonjoin/helper/item_cart_helper.dart';
@@ -42,9 +43,16 @@ class FoodDetailsScreen extends StatefulWidget {
   /// adding and editing.
   final CartModel? cart;
   final Function(CartModel)? onCartItemAdd;
-  const FoodDetailsScreen({super.key, required this.itemId, this.inStorePage = false, this.isCampaign = false, this.item, this.cart, this.onCartItemAdd});
+  /// Customer Edit Order → Change: what was ordered on the line in [cart], to be matched
+  /// to the current menu. Null in every other flow.
+  final OrderLineSelection? orderedSelection;
+  const FoodDetailsScreen({super.key, required this.itemId, this.inStorePage = false, this.isCampaign = false, this.item, this.cart, this.onCartItemAdd, this.orderedSelection});
 
   bool get isEdit => onCartItemAdd != null;
+
+  /// Changing a line already on an order (Customer Edit Order), as opposed to adding
+  /// a new one there or editing a shopping-cart line.
+  bool get isOrderLineEdit => orderedSelection != null && cart != null;
 
   @override
   State<FoodDetailsScreen> createState() => _FoodDetailsScreenState();
@@ -53,12 +61,15 @@ class FoodDetailsScreen extends StatefulWidget {
 class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
   bool _newVariation = false;
   late final AppLifecycleListener _lifecycleListener;
+  final ItemController _itemController = Get.find<ItemController>();
+  final GlobalKey _noticeKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(onResume: () => Get.find<ItemController>().refreshItemAvailability());
-    final itemController = Get.find<ItemController>();
+    final itemController = _itemController;
+    if (widget.isOrderLineEdit) itemController.beginOrderLineEdit(widget.cart!, widget.orderedSelection!);
     final splashController = Get.find<SplashController>();
     if (splashController.module == null && splashController.cacheModule != null) {
       splashController.setCacheConfigModule(splashController.cacheModule);
@@ -73,6 +84,7 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
 
   @override
   void dispose() {
+    if (widget.isOrderLineEdit) _itemController.endOrderLineEdit(widget.cart!);
     _lifecycleListener.dispose();
     super.dispose();
   }
@@ -119,6 +131,8 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
                       padding: const EdgeInsets.fromLTRB(Dimensions.paddingSizeDefault, Dimensions.paddingSizeSmall, Dimensions.paddingSizeDefault, 0),
                       child: _titleBlock(context, item, data),
                     ),
+
+                    if (widget.isOrderLineEdit) _ChangedOptionsNotice(key: _noticeKey, itemController: itemController),
 
                     // Food Type / Size / other food-variation groups
                     if (_newVariation)
@@ -311,6 +325,13 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
             radius: Dimensions.radiusLarge,
             buttonText: stockOut ? 'out_of_stock'.tr : widget.isEdit ? 'save'.tr : widget.cart != null ? 'update_in_cart'.tr : widget.isCampaign ? 'order_now'.tr : 'add_to_cart'.tr,
             onPressed: stockOut ? null : () async {
+              final String? blocker = itemController.orderLineSaveBlocker;
+              if (blocker != null) {
+                showCustomSnackBar(blocker, getXSnackBar: true);
+                final BuildContext? notice = _noticeKey.currentContext;
+                if (notice != null) Scrollable.ensureVisible(notice, alignment: 0.2, duration: const Duration(milliseconds: 300));
+                return;
+              }
               await ItemCartHelper.addOrUpdateCart(
                 context: context, item: item, itemController: itemController, data: data,
                 isCampaign: widget.isCampaign, newVariation: _newVariation,
@@ -356,6 +377,54 @@ class _FoodDetailsScreenState extends State<FoodDetailsScreen> {
         ),
       );
     });
+  }
+}
+
+/// Customer Edit Order: the ordered choices the menu can no longer reproduce, each to be
+/// settled by the customer, and the required groups the order has no answer for. Empty
+/// when everything carried over. Same look as the Edit Order screen's shortage card.
+class _ChangedOptionsNotice extends StatelessWidget {
+  final ItemController itemController;
+  const _ChangedOptionsNotice({super.key, required this.itemController});
+
+  @override
+  Widget build(BuildContext context) {
+    final List<OrderLineIssue> issues = itemController.orderLineIssues;
+    final List<String?> groups = itemController.orderLineUnansweredGroups;
+    if (issues.isEmpty && groups.isEmpty) return const SizedBox();
+    final Color error = Theme.of(context).colorScheme.error;
+    final TextStyle body = robotoRegular.copyWith(fontSize: Dimensions.fontSizeSmall, height: 1.35);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(Dimensions.paddingSizeDefault, Dimensions.paddingSizeDefault, Dimensions.paddingSizeDefault, 0),
+      padding: const EdgeInsets.all(Dimensions.paddingSizeDefault),
+      decoration: BoxDecoration(color: error.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(Dimensions.radiusLarge)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.warning_rounded, color: error, size: 28),
+        const SizedBox(width: Dimensions.paddingSizeSmall),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('menu_changed_since_you_ordered'.tr, style: robotoBold.copyWith(color: error, fontSize: Dimensions.fontSizeDefault)),
+          for (final issue in issues) ...[
+            const SizedBox(height: Dimensions.paddingSizeSmall),
+            Text('${issue.ordered ?? 'a_previous_choice'.tr} ${issue.type == OrderLineIssueType.unavailable
+                ? 'is_no_longer_available'.tr : 'could_not_be_matched_to_the_menu'.tr}', style: body),
+            const SizedBox(height: Dimensions.paddingSizeExtraSmall),
+            OutlinedButton(
+              onPressed: () => itemController.resolveOrderLineIssue(issue),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact, side: BorderSide(color: error.withValues(alpha: 0.5)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Dimensions.radiusDefault)),
+              ),
+              child: Text(issue.type == OrderLineIssueType.confirmChoice ? 'use_the_option_selected_below'.tr : 'continue_without_it'.tr,
+                  style: robotoMedium.copyWith(color: error, fontSize: Dimensions.fontSizeSmall)),
+            ),
+          ],
+          for (final group in groups) Padding(
+            padding: const EdgeInsets.only(top: Dimensions.paddingSizeExtraSmall),
+            child: Text('${'choose_an_option_for'.tr} ${group ?? ''}', style: body),
+          ),
+        ])),
+      ]),
+    );
   }
 }
 

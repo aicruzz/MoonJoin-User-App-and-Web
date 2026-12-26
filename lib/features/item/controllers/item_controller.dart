@@ -1,5 +1,6 @@
 import 'package:moonjoin/common/enums/data_source_enum.dart';
 import 'package:moonjoin/features/cart/controllers/cart_controller.dart';
+import 'package:moonjoin/features/order/domain/models/order_line_selection.dart';
 import 'package:moonjoin/features/splash/controllers/splash_controller.dart';
 import 'package:moonjoin/features/checkout/domain/models/place_order_body_model.dart';
 import 'package:moonjoin/features/item/domain/models/basic_medicine_model.dart';
@@ -91,6 +92,14 @@ class ItemController extends GetxController implements GetxService {
   int _cartIndex = -1;
   int get cartIndex => _cartIndex;
   
+  /// Customer Edit Order only: the already-ordered line the details page is changing.
+  /// Its quantity and selections belong to the order, so while it is open the shopping
+  /// cart must not overwrite them (see [setExistInCart]). Null in every other flow.
+  CartModel? _orderEditLine;
+
+  /// What was ordered on that line, matched to the current menu.
+  OrderLineSelection? _orderLineSelection;
+
   Item? _item;
   Item? get item => _item;
 
@@ -733,14 +742,52 @@ class ItemController extends GetxController implements GetxService {
     }
   }
 
+  void beginOrderLineEdit(CartModel line, OrderLineSelection selection) {
+    _orderEditLine = line;
+    _orderLineSelection = selection;
+  }
+
+  /// Ends only [line]'s edit: a page still closing must not end the next one.
+  void endOrderLineEdit(CartModel line) {
+    if(identical(_orderEditLine, line)) _clearOrderLineEdit();
+  }
+
+  void _clearOrderLineEdit() {
+    _orderEditLine = null;
+    _orderLineSelection = null;
+  }
+
+  /// Ordered choices the menu no longer offers, or not unmistakably, still to be settled.
+  List<OrderLineIssue> get orderLineIssues => _orderLineSelection?.issues ?? const [];
+
+  /// Required option groups the order has no answer for, still without a selection.
+  List<String?> get orderLineUnansweredGroups =>
+      _item == null ? const [] : _orderLineSelection?.unansweredGroups(_item!, _selectedVariations) ?? const [];
+
+  /// Why the changed line cannot be saved yet, or null (always null outside Edit Order).
+  String? get orderLineSaveBlocker {
+    if(_orderLineSelection == null || _item == null) return null;
+    if(orderLineIssues.isNotEmpty) return 'review_unavailable_choices_before_saving'.tr;
+    final List<String?> incomplete = OrderLineSelection.incompleteGroups(_item!, _selectedVariations);
+    return incomplete.isEmpty ? null : '${'choose_an_option_for'.tr} ${incomplete.first}';
+  }
+
+  void resolveOrderLineIssue(OrderLineIssue issue) {
+    _orderLineSelection?.resolve(issue);
+    update();
+  }
+
   void initData(Item? item, CartModel? cart) {
+    if(!identical(_orderEditLine, cart)) _clearOrderLineEdit(); // another item was opened
     _addOnsFollowingItemQuantity.clear();
     _variationIndex = [];
     _addOnQtyList = [];
     _addOnActiveList = [];
     _selectedVariations = [];
     _collapseVariation = [];
-    if(cart != null) {
+    if(cart != null && _orderLineSelection != null) {
+      _initOrderLine(item!, cart, _orderLineSelection!);
+    } else if(cart != null) {
       _quantity = cart.quantity;
       _addOnActiveList.addAll(itemServiceInterface.initializeCartAddonActiveList(cart.addOnIds, item!.addOns));
       _addOnQtyList.addAll(itemServiceInterface.initializeCartAddonsQtyList(cart.addOnIds, item.addOns));
@@ -767,11 +814,27 @@ class ItemController extends GetxController implements GetxService {
 
   }
 
+  void _initOrderLine(Item item, CartModel line, OrderLineSelection ordered) {
+    ordered.reset();
+    _quantity = line.quantity;
+    if(ModuleHelper.getModuleConfig(item.moduleType).newVariation!) {
+      _selectedVariations = ordered.matchOptions(item);
+      _collapseVariation.addAll(itemServiceInterface.collapseVariation(item.foodVariations!));
+    } else {
+      _variationIndex = ordered.matchVariant(item);
+    }
+    final extras = ordered.matchExtras(item);
+    _addOnActiveList = extras.active;
+    _addOnQtyList = extras.quantity;
+  }
+
   void cartIndexSet() {
     _cartIndex = -1;
   }
 
   Future<int> setExistInCart(Item? item, List<List<bool?>>? selectedVariations, {bool notify = false}) async {
+    if(_orderEditLine != null) return _cartIndex = -1; // an ordered line is not a cart line
+
     String variationType = await itemServiceInterface.prepareVariationType(item!.choiceOptions, _variationIndex);
 
     if(ModuleHelper.getModuleConfig(ModuleHelper.getModule() != null ? ModuleHelper.getModule()!.moduleType : ModuleHelper.getCacheModule()!.moduleType).newVariation!) {
@@ -835,7 +898,7 @@ class ItemController extends GetxController implements GetxService {
 
   void setCartVariationIndex(int index, int i, Item? item) {
     _variationIndex![index] = i;
-    _quantity = 1;
+    if(_orderEditLine == null) _quantity = 1;
     setExistInCart(item, _selectedVariations);
     update();
   }
@@ -847,6 +910,7 @@ class ItemController extends GetxController implements GetxService {
 
   void setNewCartVariationIndex(int index, int i, Item item) {
     _selectedVariations = itemServiceInterface.setNewCartVariationIndex(index, i, item.foodVariations!, _selectedVariations);
+    if(_selectedVariations[index].contains(true)) _orderLineSelection?.replaced(item.foodVariations![index]);
     setExistInCart(item, _selectedVariations);
     // if(!item.foodVariations![index].multiSelect!) {
     //   for(int j = 0; j < _selectedVariations[index].length; j++) {

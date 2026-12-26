@@ -4,6 +4,8 @@ import 'package:moonjoin/features/item/domain/models/item_model.dart';
 import 'package:moonjoin/features/item/screens/food_details_screen.dart';
 import 'package:moonjoin/features/order/controllers/order_edit_controller.dart';
 import 'package:moonjoin/features/order/domain/models/order_details_model.dart' hide AddOn;
+import 'package:moonjoin/features/order/domain/models/order_edit_preview_model.dart';
+import 'package:moonjoin/features/order/domain/models/order_line_selection.dart';
 import 'package:moonjoin/features/order/domain/models/order_model.dart';
 import 'package:moonjoin/features/notification/domain/models/notification_body_model.dart';
 import 'package:moonjoin/features/chat/domain/models/conversation_model.dart';
@@ -37,12 +39,9 @@ class OrderEditScreen extends StatefulWidget {
 }
 
 class _OrderEditScreenState extends State<OrderEditScreen> {
-  late final TextEditingController _noteController;
-
     @override
     void initState() {
       super.initState();
-      _noteController = TextEditingController(text: widget.orderModel.orderNote ?? '');
       WidgetsBinding.instance.addPostFrameCallback((_) {
 
         final moduleId = widget.orderModel.store?.moduleId
@@ -63,12 +62,6 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
         );
       });
     }
-
-  @override
-  void dispose() {
-    _noteController.dispose();
-    super.dispose();
-  }
 
   static const Color _bodyBg = Color(0xFFF6F8F0);
 
@@ -104,11 +97,8 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
 
                               _buildAddMoreCard(context, controller),
                               _buildChatCard(context, controller),
-
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(Dimensions.paddingSizeDefault, 0, Dimensions.paddingSizeDefault, Dimensions.paddingSizeDefault),
-                                child: _buildOrderNoteField(context, controller),
-                              ),
+                              // No order note here: the edit endpoint does not save one, so the
+                              // customer would be told it was. Chat with Vendor covers it.
 
                               Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: Dimensions.paddingSizeDefault),
@@ -237,41 +227,20 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
   void _openEdit(BuildContext context, OrderEditController controller, OrderDetailsModel item, int index) {
     if (item.itemDetails == null) { _showAddItemsSheet(context, controller); return; }
     final CartModel preload = _orderItemToCart(item);
+    final OrderLineSelection ordered = OrderLineSelection(item);
     Get.to(() => FoodDetailsScreen(
-      itemId: item.itemId!, item: item.itemDetails, cart: preload,
+      itemId: item.itemId!, item: item.itemDetails, cart: preload, orderedSelection: ordered,
       onCartItemAdd: (CartModel edited) => controller.updateEditableItem(index, edited),
     ));
   }
 
-  /// Build a preload [CartModel] from an order item so the details page can
-  /// pre-select the current choices (reconstructs the food-variation bool matrix
-  /// and add-on selections from the stored order data).
+  /// The order line as the details page's [CartModel]. Its options and extras travel in
+  /// [OrderLineSelection], which matches them to the menu the page loads.
   CartModel _orderItemToCart(OrderDetailsModel o) {
     final Item item = o.itemDetails!;
-    final List<List<bool?>> foodVars = [];
-    if (item.foodVariations != null) {
-      for (final group in item.foodVariations!) {
-        final selGroup = o.foodVariation?.firstWhereOrNull((g) => g.name == group.name);
-        foodVars.add([
-          for (final val in group.variationValues ?? [])
-            (selGroup?.variationValues?.any((sv) => sv.level == val.level) ?? false),
-        ]);
-      }
-    }
-    final List<AddOn> addOnIds = [];
-    final List<AddOns> addOnsList = [];
-    if (o.addOns != null) {
-      for (final oa in o.addOns!) {
-        final AddOns? match = item.addOns?.firstWhereOrNull((a) => a.id == oa.id);
-        if (match != null) {
-          addOnsList.add(match);
-          addOnIds.add(AddOn(id: oa.id, quantity: oa.quantity ?? 1));
-        }
-      }
-    }
     return CartModel(
-      null, item.price, item.price ?? 0, o.variation ?? [], foodVars, 0,
-      o.quantity ?? 1, addOnIds, addOnsList, false, item.stock, item, item.quantityLimit,
+      null, item.price, item.price ?? 0, [], [], 0,
+      o.quantity ?? 1, [], [], false, item.stock, item, item.quantityLimit,
     );
   }
 
@@ -324,63 +293,9 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
     );
   }
 
-  Widget _buildOrderNoteField(
-      BuildContext context, OrderEditController controller) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Order Note',
-            style:
-                robotoBold.copyWith(fontSize: Dimensions.fontSizeDefault)),
-        const SizedBox(height: Dimensions.paddingSizeExtraSmall),
-        TextField(
-          controller: _noteController,
-          onChanged: controller.updateOrderNote,
-          maxLines: 2,
-          style:
-              robotoRegular.copyWith(fontSize: Dimensions.fontSizeSmall),
-          decoration: InputDecoration(
-            hintText: 'Add a note for the restaurant...',
-            hintStyle: robotoRegular.copyWith(
-              fontSize: Dimensions.fontSizeSmall,
-              color: Theme.of(context).disabledColor,
-            ),
-            filled: true,
-            fillColor: Theme.of(context).cardColor,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: Dimensions.paddingSizeSmall,
-              vertical: Dimensions.paddingSizeSmall,
-            ),
-            border: OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(Dimensions.radiusDefault),
-              borderSide: BorderSide(
-                  color: Theme.of(context)
-                      .disabledColor
-                      .withValues(alpha: 0.3)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(Dimensions.radiusDefault),
-              borderSide: BorderSide(
-                  color: Theme.of(context)
-                      .disabledColor
-                      .withValues(alpha: 0.3)),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(Dimensions.radiusDefault),
-              borderSide:
-                  BorderSide(color: Theme.of(context).primaryColor),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildOrderSummary(
       BuildContext context, OrderEditController controller) {
+    final OrderEditPreview? preview = controller.preview;
     return Container(
       padding: const EdgeInsets.all(Dimensions.paddingSizeDefault),
       decoration: BoxDecoration(
@@ -401,29 +316,35 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
                   .copyWith(fontSize: Dimensions.fontSizeDefault)),
           const SizedBox(height: Dimensions.paddingSizeSmall),
           _summaryRow(context, 'Items Subtotal',
-              PriceConverter.convertPrice(controller.itemsSubtotal)),
-          if ((controller.orderModel?.totalTaxAmount ?? 0) > 0)
+              preview == null ? '…' : PriceConverter.convertPrice(preview.itemsSubtotal)),
+          if ((preview?.tax ?? 0) > 0)
             _summaryRow(
                 context,
                 'Tax',
-                PriceConverter.convertPrice(controller.orderModel!.totalTaxAmount)),
-          if ((controller.orderModel?.deliveryCharge ?? 0) > 0)
+                PriceConverter.convertPrice(preview!.tax)),
+          if ((preview?.deliveryCharge ?? 0) > 0)
             _summaryRow(
                 context,
                 'Delivery Fee',
-                PriceConverter.convertPrice(controller.orderModel!.deliveryCharge)),
-          if ((controller.orderModel?.couponDiscountAmount ?? 0) > 0)
+                PriceConverter.convertPrice(preview!.deliveryCharge)),
+          if ((preview?.couponDiscount ?? 0) > 0)
             _summaryRow(
                 context,
                 'Coupon Discount',
-                '-${PriceConverter.convertPrice(controller.orderModel!.couponDiscountAmount)}',
+                '-${PriceConverter.convertPrice(preview!.couponDiscount)}',
                 isDiscount: true),
+          if ((preview?.otherChargesAndDiscounts ?? 0) != 0)
+            _summaryRow(
+                context,
+                'Other charges and discounts',
+                '${preview!.otherChargesAndDiscounts < 0 ? '-' : ''}${PriceConverter.convertPrice(preview.otherChargesAndDiscounts.abs())}',
+                isDiscount: preview.otherChargesAndDiscounts < 0),
           Divider(
               color: Theme.of(context)
                   .disabledColor
                   .withValues(alpha: 0.2)),
           _summaryRow(context, 'Total',
-              PriceConverter.convertPrice(controller.orderTotal),
+              preview == null ? '…' : PriceConverter.convertPrice(preview.total),
               isBold: true),
         ],
       ),
@@ -437,13 +358,13 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
+          Flexible(child: Text(label,
               style: (isBold ? robotoBold : robotoRegular).copyWith(
                 fontSize: Dimensions.fontSizeSmall,
                 color: isBold
                     ? Theme.of(context).textTheme.bodyLarge!.color
                     : Theme.of(context).disabledColor,
-              )),
+              ))),
           Text(value,
               style: (isBold ? robotoBold : robotoMedium).copyWith(
                 fontSize: isBold
@@ -471,16 +392,28 @@ class _OrderEditScreenState extends State<OrderEditScreen> {
       child: SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (controller.previewMessage != null)
+            InkWell(
+              onTap: controller.isLoading ? null : controller.refreshPreview,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: Dimensions.paddingSizeSmall),
+                child: Text(controller.previewMessage!,
+                    style: robotoMedium.copyWith(color: Theme.of(context).colorScheme.error, fontSize: Dimensions.fontSizeSmall)),
+              ),
+            ),
           Row(children: [
             Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text('order_total'.tr, style: robotoRegular.copyWith(fontSize: Dimensions.fontSizeSmall, color: Theme.of(context).disabledColor)),
-              PriceConverter.convertAnimationPrice(controller.orderTotal, textStyle: robotoBold.copyWith(fontSize: Dimensions.fontSizeExtraLarge)),
+              if (controller.preview != null)
+                PriceConverter.convertAnimationPrice(controller.preview!.total, textStyle: robotoBold.copyWith(fontSize: Dimensions.fontSizeExtraLarge))
+              else
+                Text(controller.isPreviewLoading ? '…' : '—', style: robotoBold.copyWith(fontSize: Dimensions.fontSizeExtraLarge)),
             ]),
             const SizedBox(width: Dimensions.paddingSizeDefault),
             Expanded(child: SizedBox(
               height: 52,
               child: ElevatedButton(
-                onPressed: controller.isLoading ? null : controller.submitEditedOrder,
+                onPressed: controller.canSubmit ? controller.submitEditedOrder : null,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Theme.of(context).primaryColor,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Dimensions.radiusLarge)),

@@ -1914,5 +1914,13 @@
   "searching_in": "Searching in",
   "search_in": "Search in",
   "all_modules": "All Modules",
-  "recent": "Recent"
+  "recent": "Recent",
+  "menu_changed_since_you_ordered": "تغيّرت القائمة منذ طلبك",
+  "is_no_longer_available": "لم يعد متاحًا",
+  "could_not_be_matched_to_the_menu": "تعذّرت مطابقته مع القائمة الحالية",
+  "a_previous_choice": "اختيار سابق",
+  "continue_without_it": "المتابعة بدونه",
+  "use_the_option_selected_below": "استخدام الخيار المحدد أدناه",
+  "choose_an_option_for": "اختر خيارًا لـ",
+  "review_unavailable_choices_before_saving": "يرجى مراجعة اختياراتك غير المتاحة قبل الحفظ"
 }

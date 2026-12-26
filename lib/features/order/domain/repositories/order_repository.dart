@@ -178,9 +178,16 @@ class OrderRepository implements OrderRepositoryInterface {
   }
 
   @override
-  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, String? orderNote}) async {
+  Future<Response> previewOrderEdit({required int orderId, required List<Map<String, dynamic>> cart}) async {
+    return await apiClient.postData('${AppConstants.orderEditPreviewUri}/$orderId', {'cart': cart}, handleError: false);
+  }
+
+  @override
+  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, required double acceptedTotal, required double acceptedWalletDifference, String? orderNote}) async {
     final Map<String, dynamic> data = {
       'cart': cart,
+      'accepted_total': acceptedTotal,
+      'accepted_wallet_difference': acceptedWalletDifference,
       if (orderNote != null && orderNote.isNotEmpty) 'order_note': orderNote,
     };
 

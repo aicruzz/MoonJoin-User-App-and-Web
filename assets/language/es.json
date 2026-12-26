@@ -1914,5 +1914,13 @@
   "searching_in": "Searching in",
   "search_in": "Search in",
   "all_modules": "All Modules",
-  "recent": "Recent"
+  "recent": "Recent",
+  "menu_changed_since_you_ordered": "El menú ha cambiado desde tu pedido",
+  "is_no_longer_available": "ya no está disponible",
+  "could_not_be_matched_to_the_menu": "no coincide con el menú actual",
+  "a_previous_choice": "Una selección anterior",
+  "continue_without_it": "Continuar sin esto",
+  "use_the_option_selected_below": "Usar la opción seleccionada abajo",
+  "choose_an_option_for": "Elige una opción para",
+  "review_unavailable_choices_before_saving": "Revisa tus selecciones no disponibles antes de guardar"
 }

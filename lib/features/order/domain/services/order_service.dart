@@ -171,8 +171,13 @@ class OrderService implements OrderServiceInterface {
   }
 
   @override
-  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, String? orderNote}) async {
-    return await orderRepositoryInterface.updateOrder(orderId: orderId, cart: cart, orderNote: orderNote);
+  Future<Response> previewOrderEdit({required int orderId, required List<Map<String, dynamic>> cart}) async {
+    return await orderRepositoryInterface.previewOrderEdit(orderId: orderId, cart: cart);
+  }
+
+  @override
+  Future<Response> updateOrder({required int orderId, required List<Map<String, dynamic>> cart, required double acceptedTotal, required double acceptedWalletDifference, String? orderNote}) async {
+    return await orderRepositoryInterface.updateOrder(orderId: orderId, cart: cart, acceptedTotal: acceptedTotal, acceptedWalletDifference: acceptedWalletDifference, orderNote: orderNote);
   }
 
 }

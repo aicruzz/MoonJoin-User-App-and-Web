@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:moonjoin/common/models/error_response.dart';
 import 'package:moonjoin/features/item/domain/models/item_model.dart';
 import 'package:moonjoin/features/order/domain/models/order_details_model.dart';
+import 'package:moonjoin/features/order/domain/models/order_edit_preview_model.dart';
 import 'package:moonjoin/features/order/domain/models/order_model.dart';
 import 'package:moonjoin/features/order/controllers/order_controller.dart';
 import 'package:moonjoin/features/order/domain/services/order_service_interface.dart';
@@ -45,6 +46,88 @@ class OrderEditController extends GetxController implements GetxService {
   String? _orderNote;
   String? get orderNote => _orderNote;
 
+  // ── Server preview ────────────────────────────────────────────────────────
+  // The amounts on this screen are the server's. The app never works out a total.
+  OrderEditPreview? _preview;
+  OrderEditPreview? get preview => _preview;
+
+  bool _isPreviewLoading = false;
+  bool get isPreviewLoading => _isPreviewLoading;
+
+  /// Why Update Cart is unavailable, or null while loading and when it is available.
+  String? _previewMessage;
+  String? get previewMessage => _previewMessage;
+
+  /// Only the newest request may set the total: a slow answer for an earlier cart
+  /// must not be shown, or accepted, for this one.
+  int _previewRequest = 0;
+
+  bool get canSubmit => !_isLoading && !_isPreviewLoading && (_preview?.canConfirm ?? false);
+
+  static const String walletInsufficientMessage =
+      'Insufficient wallet balance. Your wallet balance is not enough to cover the updated order total.';
+
+  Future<void> refreshPreview() async {
+    final int request = ++_previewRequest;
+    _preview = null;
+    _previewMessage = null;
+    _isPreviewLoading = _editableItems.isNotEmpty;
+    update();
+    if (_editableItems.isEmpty) return;
+
+    Response response;
+    try {
+      response = await orderServiceInterface.previewOrderEdit(
+        orderId: _orderModel!.id!, cart: _cartPayload(),
+      );
+    } catch (e) {
+      debugPrint('Order edit preview failed: $e');
+      response = const Response(statusCode: 0);
+    }
+    if (request != _previewRequest) return;
+
+    _isPreviewLoading = false;
+    final OrderEditPreview? preview =
+        response.statusCode == 200 ? OrderEditPreview.tryParse(response.body) : null;
+    preview != null ? _showPreview(preview) : _previewMessage = previewFailureMessage(response);
+    update();
+  }
+
+  void _showPreview(OrderEditPreview preview) {
+    _preview = preview;
+    _previewMessage = preview.canConfirm
+        ? null
+        : !preview.walletEnabled
+            ? 'Wallet payment is currently unavailable, so this change cannot be made.'
+            : walletInsufficientMessage;
+    // The cards show the price each line is really charged at.
+    if (preview.lines.length == _editableItems.length) {
+      for (int i = 0; i < _editableItems.length; i++) {
+        _editableItems[i].price = preview.lines[i].price;
+        _editableItems[i].totalAddOnPrice = preview.lines[i].totalAddOnPrice;
+      }
+    }
+  }
+
+  static String previewFailureMessage(Response response) {
+    final int status = response.statusCode ?? 0;
+    if (status >= 400 && status < 500) {
+      try {
+        final String? message = response.body['errors'] is List
+            ? response.body['errors'][0]['message']
+            : response.body['message'];
+        if (message != null && message.isNotEmpty) return message;
+      } catch (_) {}
+    }
+    return 'Could not load the order total. Tap here to try again.';
+  }
+
+  /// The total moved after the customer saw it. Nothing was changed or charged.
+  static OrderEditPreview? changedTotal(Response response) =>
+      response.statusCode == 409 && response.body is Map
+          ? OrderEditPreview.tryParse(response.body['preview'])
+          : null;
+
   // ── Check if order is editable ────────────────────────────────────────────
   static bool canEdit(OrderModel order) {
     // A pending order is editable while it is still unpaid — OR the vendor has
@@ -77,7 +160,7 @@ class OrderEditController extends GetxController implements GetxService {
 
   static String updateFailureMessage(Response response) {
     if (isWalletInsufficient(response)) {
-      return 'Insufficient wallet balance. Your wallet balance is not enough to cover the updated order total.';
+      return walletInsufficientMessage;
     }
     return 'Could not update your order. Please try again.';
   }
@@ -94,13 +177,15 @@ class OrderEditController extends GetxController implements GetxService {
     // order/track payloads carry fields that trip the model's type parsing).
     _editableItems = details.map((d) {
       try {
-        return OrderDetailsModel.fromJson(d.toJson());
+        // toJson() writes the (always non-null) grocery variation and drops the food
+        // options, which would reprice the line as if they had been changed.
+        return OrderDetailsModel.fromJson(d.toJson())..foodVariation = d.foodVariation;
       } catch (_) {
         return d;
       }
     }).toList();
     _isInitializing = false;
-    update();
+    refreshPreview();
     final resolvedStoreId = storeId ?? order.store?.id;
     if (resolvedStoreId != null) {
       loadStoreItems(resolvedStoreId);
@@ -234,7 +319,7 @@ class OrderEditController extends GetxController implements GetxService {
       ));
       _storeSearchItems.removeWhere((i) => i.id == item.id);
     }
-    update();
+    refreshPreview();
   }
 
   /// Replace the editable item at [index] with the edited selection returned from
@@ -269,7 +354,7 @@ class OrderEditController extends GetxController implements GetxService {
       itemDetails: item,
       imageFullUrl: item.imageFullUrl,
     );
-    update();
+    refreshPreview();
   }
 
   List<FoodVariation> _convertFoodVariations(
@@ -327,7 +412,7 @@ class OrderEditController extends GetxController implements GetxService {
       ));
       _storeItems.removeWhere((i) => i.id == item.id);
     }
-    update();
+    refreshPreview();
 
     Get.snackbar(
       'Item Added',
@@ -349,7 +434,7 @@ class OrderEditController extends GetxController implements GetxService {
       int newQty = oldQty + 1;
       _editableItems[index].quantity = newQty;
       _editableItems[index].totalAddOnPrice = unitAddOnPrice * newQty;
-      update();
+      refreshPreview();
     }
   }
 
@@ -366,7 +451,7 @@ class OrderEditController extends GetxController implements GetxService {
         int newQty = oldQty - 1;
         _editableItems[index].quantity = newQty;
         _editableItems[index].totalAddOnPrice = unitAddOnPrice * newQty;
-        update();
+        refreshPreview();
       }
     }
   }
@@ -380,26 +465,68 @@ class OrderEditController extends GetxController implements GetxService {
       _storeItems.insert(0, removed!.itemDetails!);
       _storeSearchItems.removeWhere((i) => i.id == itemId);
     }
-    update();
+    refreshPreview();
   }
 
   void updateOrderNote(String note) {
     _orderNote = note;
   }
 
-  double get itemsSubtotal {
-    return _editableItems.fold(
-        0.0, (sum, item) => sum + ((item.price ?? 0) * (item.quantity ?? 1)));
-  }
+  // ── The edited cart, for the preview and the update alike ─────────────────
+  List<Map<String, dynamic>> _cartPayload() {
+    return _editableItems.map((item) {
+      final resolvedAddOns = (item.addOns ?? []).map((a) {
+        final id = (a.id != null && a.id != 0)
+            ? a.id!
+            : item.itemDetails?.addOns
+                ?.firstWhereOrNull((ad) => ad.name == a.name)
+                ?.id;
+        return id != null ? (id: id, qty: a.quantity ?? 1) : null;
+      }).whereType<({int id, int qty})>().toList();
+      final addOnIds = resolvedAddOns.map((e) => e.id).toList();
+      final addOnQtys = resolvedAddOns.map((e) => e.qty).toList();
 
-  double get orderTotal {
-    final tax = _orderModel?.totalTaxAmount ?? 0;
-    final delivery = _orderModel?.deliveryCharge ?? 0;
-    final coupon = _orderModel?.couponDiscountAmount ?? 0;
-    final store = _orderModel?.storeDiscountAmount ?? 0;
-    final addons = _editableItems.fold(
-        0.0, (sum, item) => sum + (item.totalAddOnPrice ?? 0));
-    return itemsSubtotal + addons + tax + delivery - coupon - store;
+      final payload = <String, dynamic>{
+        if (item.id != null) 'id': item.id,
+        'item_id': item.itemId,
+        'item_campaign_id': item.itemCampaignId,
+        'quantity': item.quantity ?? 1,
+        'price': item.price ?? 0,
+        'total_add_on_price': item.totalAddOnPrice ?? 0,
+        'tax_amount': item.taxAmount ?? 0,
+        'discount_on_item': ((item.discountOnItem ?? 0) / (item.quantity ?? 1)),
+        'variant': item.variant == 'null' ? '' : (item.variant ?? ''),
+        'variation': (item.foodVariation != null && item.foodVariation!.isNotEmpty)
+            ? item.foodVariation!
+                .map((v) => {
+                      'name': v.name,
+                      'values': {
+                        'label': v.variationValues
+                                ?.map((vv) => vv.level)
+                                .toList() ??
+                            [],
+                      },
+                    })
+                .toList()
+            : item.variation?.map((v) => v.toJson()).toList() ?? [],
+        'add_on_ids': addOnIds,
+        'add_on_qtys': addOnQtys,
+      };
+
+      debugPrint(
+          '  📦 [${item.id}|${item.itemId}] ${item.itemDetails?.name}'
+          ' | qty=${payload['quantity']}'
+          ' | price=${payload['price']}'
+          ' | addOnIds=$addOnIds'
+          ' | addOnQtys=$addOnQtys'
+          ' | totalAddOn=${payload['total_add_on_price']}');
+
+      if (addOnIds.any((id) => id == 0)) {
+        debugPrint('  ⚠️  Unresolved add-on ID for item ${item.itemId}');
+      }
+
+      return payload;
+    }).toList();
   }
 
   // ── Submit edited order ───────────────────────────────────────────────────
@@ -415,64 +542,15 @@ class OrderEditController extends GetxController implements GetxService {
       return;
     }
 
+    // What is on screen now is what is being accepted.
+    final OrderEditPreview? accepted = _preview;
+    if (!canSubmit || accepted == null) return;
+
     _isLoading = true;
     update();
 
     try {
-      final List<Map<String, dynamic>> cartPayload =
-          _editableItems.map((item) {
-        final resolvedAddOns = (item.addOns ?? []).map((a) {
-          final id = (a.id != null && a.id != 0)
-              ? a.id!
-              : item.itemDetails?.addOns
-                  ?.firstWhereOrNull((ad) => ad.name == a.name)
-                  ?.id;
-          return id != null ? (id: id, qty: a.quantity ?? 1) : null;
-        }).whereType<({int id, int qty})>().toList();
-        final addOnIds = resolvedAddOns.map((e) => e.id).toList();
-        final addOnQtys = resolvedAddOns.map((e) => e.qty).toList();
-
-        final payload = <String, dynamic>{
-          if (item.id != null) 'id': item.id,
-          'item_id': item.itemId,
-          'item_campaign_id': item.itemCampaignId,
-          'quantity': item.quantity ?? 1,
-          'price': item.price ?? 0,
-          'total_add_on_price': item.totalAddOnPrice ?? 0,
-          'tax_amount': item.taxAmount ?? 0,
-          'discount_on_item': ((item.discountOnItem ?? 0) / (item.quantity ?? 1)),
-          'variant': item.variant == 'null' ? '' : (item.variant ?? ''),
-          'variation': (item.foodVariation != null && item.foodVariation!.isNotEmpty)
-              ? item.foodVariation!
-                  .map((v) => {
-                        'name': v.name,
-                        'values': {
-                          'label': v.variationValues
-                                  ?.map((vv) => vv.level)
-                                  .toList() ??
-                              [],
-                        },
-                      })
-                  .toList()
-              : item.variation?.map((v) => v.toJson()).toList() ?? [],
-          'add_on_ids': addOnIds,
-          'add_on_qtys': addOnQtys,
-        };
-
-        debugPrint(
-            '  📦 [${item.id}|${item.itemId}] ${item.itemDetails?.name}'
-            ' | qty=${payload['quantity']}'
-            ' | price=${payload['price']}'
-            ' | addOnIds=$addOnIds'
-            ' | addOnQtys=$addOnQtys'
-            ' | totalAddOn=${payload['total_add_on_price']}');
-
-        if (addOnIds.any((id) => id == 0)) {
-          debugPrint('  ⚠️  Unresolved add-on ID for item ${item.itemId}');
-        }
-
-        return payload;
-      }).toList();
+      final List<Map<String, dynamic>> cartPayload = _cartPayload();
 
       debugPrint('=== SUBMITTING EDITED ORDER #${_orderModel!.id} ===');
       debugPrint('  Total items : ${cartPayload.length}');
@@ -485,6 +563,8 @@ class OrderEditController extends GetxController implements GetxService {
       final Response response = await orderServiceInterface.updateOrder(
         orderId: _orderModel!.id!,
         cart: cartPayload,
+        acceptedTotal: accepted.total,
+        acceptedWalletDifference: accepted.walletDifference,
         orderNote: _orderNote,
       );
       final bool success = response.statusCode == 200;
@@ -509,8 +589,22 @@ class OrderEditController extends GetxController implements GetxService {
           colorText: Colors.white,
           duration: const Duration(seconds: 3),
         );
+      } else if (changedTotal(response) != null) {
+        // Shown in the same Order Total; only another tap can accept it.
+        _showPreview(changedTotal(response)!);
+        update();
+        Get.snackbar(
+          'Order Total Changed',
+          'Your order total has changed. You have not been charged. Please review the new total and tap Update Cart again to accept it.',
+          snackPosition: SnackPosition.TOP,
+          backgroundColor: Colors.orange,
+          colorText: Colors.white,
+          duration: const Duration(seconds: 5),
+        );
       } else {
         debugPrint('❌ Order update failed for #${_orderModel!.id}.');
+        // The refusal, or a lost answer, may mean the order moved on.
+        refreshPreview();
         Get.snackbar(
           'Update Failed',
           updateFailureMessage(response),
@@ -523,6 +617,7 @@ class OrderEditController extends GetxController implements GetxService {
       _isLoading = false;
       update();
       debugPrint('💥 submitEditedOrder exception: $e\n$st');
+      refreshPreview();
       Get.snackbar(
         'Error',
         'Failed to update order. Please try again.',
