@@ -10,6 +10,7 @@ import 'package:moonjoin/features/home/widgets/special_offers_view.dart';
 import 'package:moonjoin/features/location/controllers/location_controller.dart';
 import 'package:moonjoin/features/notification/controllers/notification_controller.dart';
 import 'package:moonjoin/features/order/controllers/order_controller.dart';
+import 'package:moonjoin/features/order/controllers/order_edit_controller.dart';
 import 'package:moonjoin/features/order/domain/models/order_model.dart';
 import 'package:moonjoin/features/profile/controllers/profile_controller.dart';
 import 'package:moonjoin/features/splash/controllers/splash_controller.dart';
@@ -196,13 +197,12 @@ class ModuleLandingView extends StatelessWidget {
       final orders = orderController.runningOrderModel?.orders;
       if (orders != null) {
         for (final o in orders) {
-          // Reviewable = a pending OR confirmed order for which the vendor has
-          // requested a customer edit (authoritative signal). Confirmed is included
-          // because the live backend authorizes customer edit for [pending,
-          // confirmed]; the card appears only when customer_edit_requested is set,
+          // Reviewable = an order the vendor asked the customer to edit and that is
+          // still editable (OrderEditController.isAwaitingCustomerEdit, the rule the
+          // backend applies); the card appears only when customer_edit_requested is set,
           // never from the customer's own note. Resolved/advanced orders drop off
           // automatically once the backend resets customer_edit_requested to 0.
-          if ((o.orderStatus == 'pending' || o.orderStatus == 'confirmed') && o.customerEditRequested == true) { flagged = o; break; }
+          if (OrderEditController.isAwaitingCustomerEdit(o)) { flagged = o; break; }
         }
       }
       if (flagged == null) return const SizedBox();

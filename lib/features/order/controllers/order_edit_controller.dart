@@ -132,16 +132,26 @@ class OrderEditController extends GetxController implements GetxService {
   static bool canEdit(OrderModel order) {
     // A pending order is editable while it is still unpaid — OR the vendor has
     // requested a customer edit (`customer_edit_requested`), the authoritative
-    // negotiation signal. The vendor-request path applies to both pending AND
-    // confirmed orders (the live backend authorizes customer update for
-    // order_status in [pending, confirmed] while unclaimed); confirmed orders are
-    // editable ONLY when the vendor requested it — never blanket-confirmed, never
+    // negotiation signal, which applies while the order is pending or
+    // vendor-confirmed ([isAwaitingCustomerEdit]); confirmed orders are editable
+    // ONLY when the vendor requested it — never blanket-confirmed, never
     // processing. The customer's own checkout note (`unavailable_item_note`) must
     // NOT grant edit access.
-    return (order.orderStatus == 'pending' && order.paymentStatus == 'unpaid')
-        || ((order.orderStatus == 'pending' || order.orderStatus == 'confirmed')
-            && order.customerEditRequested == true);
+    // A guest order is never editable: the backend's edit endpoints need a
+    // signed-in customer who owns the order.
+    return (order.isGuest != true && order.orderStatus == 'pending' && order.paymentStatus == 'unpaid')
+        || isAwaitingCustomerEdit(order);
   }
+
+  /// The vendor asked the customer to edit and the customer still can: the order
+  /// is pending or vendor-confirmed. A rider accepting a confirmed order turns
+  /// `confirmed` into `accepted` and keeps the `confirmed` timestamp; that does
+  /// not end the edit (owner's rule, 2026-12-26). Mirrors the backend's
+  /// `App\Support\OrderEditStage::customerEditable()`.
+  static bool isAwaitingCustomerEdit(OrderModel order) =>
+      order.customerEditRequested == true && order.isGuest != true
+      && (order.orderStatus == 'pending' || order.orderStatus == 'confirmed'
+          || (order.orderStatus == 'accepted' && order.confirmed != null));
 
   // ── Update-failure messaging ──────────────────────────────────────────────
   // Pure/testable. The backend financial guard returns HTTP 403 with an error

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:moonjoin/common/models/config_model.dart';
+import 'package:moonjoin/common/widgets/moonjoin/moonjoin_presentation_state.dart';
 import 'package:moonjoin/features/cart/domain/models/cart_model.dart';
 import 'package:moonjoin/features/item/domain/models/item_model.dart';
 import 'package:moonjoin/features/order/controllers/order_edit_controller.dart';
@@ -298,13 +299,33 @@ void main() {
       expect(identical(controller.editableItems.single, line), isFalse);
     });
 
-    test('the Edit button rule is unchanged', () {
-      OrderModel o(String s, String p, bool r) => OrderModel(orderStatus: s, paymentStatus: p, customerEditRequested: r);
+    test('the Edit button rule: the vendor-confirmed stage, with or without a rider', () {
+      OrderModel o(String s, String p, bool r, {String? confirmed}) => OrderModel(orderStatus: s, paymentStatus: p, customerEditRequested: r, confirmed: confirmed);
       expect(OrderEditController.canEdit(o('pending', 'unpaid', false)), isTrue);
       expect(OrderEditController.canEdit(o('pending', 'paid', false)), isFalse);
       expect(OrderEditController.canEdit(o('confirmed', 'paid', true)), isTrue);
       expect(OrderEditController.canEdit(o('confirmed', 'paid', false)), isFalse);
       expect(OrderEditController.canEdit(o('processing', 'paid', true)), isFalse);
+
+      // A rider accepting a confirmed order keeps the vendor's timestamp and the edit.
+      const String at = '2026-12-26 20:07:45';
+      expect(OrderEditController.canEdit(o('accepted', 'paid', true, confirmed: at)), isTrue);
+      expect(OrderEditController.canEdit(o('accepted', 'paid', false, confirmed: at)), isFalse, reason: 'the vendor has not asked');
+      expect(OrderEditController.canEdit(o('accepted', 'unpaid', true)), isFalse, reason: 'never confirmed by the vendor');
+      for (final String s in ['processing', 'handover', 'picked_up', 'delivered', 'canceled', 'refunded', 'failed']) {
+        expect(OrderEditController.canEdit(o(s, 'paid', true, confirmed: at)), isFalse, reason: s);
+      }
+
+      // The backend never lets a guest edit, so the button is not offered.
+      expect(OrderEditController.canEdit(OrderModel(orderStatus: 'pending', paymentStatus: 'unpaid', isGuest: true)), isFalse);
+      expect(OrderEditController.canEdit(OrderModel(orderStatus: 'confirmed', paymentStatus: 'paid', customerEditRequested: true, isGuest: true)), isFalse);
+      expect(OrderEditController.canEdit(OrderModel(orderStatus: 'pending', paymentStatus: 'unpaid', isGuest: false)), isTrue);
+
+      // The order badge and the unavailable banner follow the same rule.
+      expect(MoonJoinPresentationState.fromOrder(o('accepted', 'paid', true, confirmed: at)).unavailable, isTrue);
+      expect(MoonJoinPresentationState.fromOrder(o('accepted', 'paid', true)).unavailable, isFalse);
+      expect(MoonJoinPresentationState.fromOrder(o('confirmed', 'paid', true)).unavailable, isTrue);
+      expect(MoonJoinPresentationState.fromOrder(o('processing', 'paid', true, confirmed: at)).unavailable, isFalse);
     });
   });
 }
