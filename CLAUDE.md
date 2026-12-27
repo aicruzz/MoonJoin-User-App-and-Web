@@ -2,6 +2,10 @@
 
 This is the official instruction file for Claude.
 
+**Before starting any work, read and obey `AGENTS.md` in the repository root.** It holds MoonJoin's permanent rules for the canonical repository, builds, releases, production safety and the Flutter SDK, and it takes precedence on those subjects. The project-specific instructions below still apply.
+
+@AGENTS.md
+
 This project is a production Flutter application.
 
 The backend already exists and is fully functional.
